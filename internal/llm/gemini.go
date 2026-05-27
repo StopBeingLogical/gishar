@@ -40,6 +40,10 @@ func (p *GeminiProvider) Name() string {
 	return "Gemini-" + p.Model
 }
 
+func (p *GeminiProvider) LimitGroup() string {
+	return "gemini"
+}
+
 func (p *GeminiProvider) GenerateMockup(ctx context.Context, prompt string, criteria []string) (string, string, []string, error) {
 	systemPrompt := "You are a UI/UX designer. Generate an SVG mockup based on the user prompt. " +
 		"Adhere to these criteria: " + strings.Join(criteria, ", ") + ". " +
@@ -95,12 +99,18 @@ func (p *GeminiProvider) ValidateMockup(ctx context.Context, svg string, criteri
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", "", error(err)
+		return "", "", err
 	}
 	defer resp.Body.Close()
 
 	var geminiResp geminiResponse
-	json.NewDecoder(resp.Body).Decode(&geminiResp)
+	if err := json.NewDecoder(resp.Body).Decode(&geminiResp); err != nil {
+		return "", "", err
+	}
+
+	if len(geminiResp.Candidates) == 0 || len(geminiResp.Candidates[0].Content.Parts) == 0 {
+		return "FAIL", "Empty response from Gemini", nil
+	}
 
 	text := geminiResp.Candidates[0].Content.Parts[0].Text
 	status := "FAIL"
@@ -109,6 +119,10 @@ func (p *GeminiProvider) ValidateMockup(ctx context.Context, svg string, criteri
 	}
 
 	return status, text, nil
+}
+
+func (p *GeminiProvider) Preheat(ctx context.Context) error {
+	return nil
 }
 
 func NewGeminiProvider(apiKey string, model string) *GeminiProvider {

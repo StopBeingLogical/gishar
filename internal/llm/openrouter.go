@@ -15,6 +15,10 @@ func (p *OpenRouterProvider) Name() string {
 	return "OpenRouter-" + p.Model
 }
 
+func (p *OpenRouterProvider) LimitGroup() string {
+	return "openrouter"
+}
+
 func (p *OpenRouterProvider) GenerateMockup(ctx context.Context, prompt string, criteria []string) (string, string, []string, error) {
 	// OpenRouter is OpenAI-compatible
 	provider := &OpenAIProvider{
@@ -36,6 +40,10 @@ func (p *OpenRouterProvider) ValidateMockup(ctx context.Context, svg string, cri
 	return provider.ValidateMockup(ctx, svg, criteria)
 }
 
+func (p *OpenRouterProvider) Preheat(ctx context.Context) error {
+	return nil
+}
+
 func NewOpenRouterProvider(apiKey string, model string) *OpenRouterProvider {
 	if model == "" {
 		model = "google/gemma-2-9b-it:free" // Default reliable free model
@@ -48,6 +56,10 @@ type OpenRouterModel struct {
 	Name          string
 	ContextLength int
 	Description   string
+	Pricing       struct {
+		Prompt     string `json:"prompt"`
+		Completion string `json:"completion"`
+	}
 }
 
 type openRouterModelsResponse struct {
@@ -64,6 +76,20 @@ type openRouterModelsResponse struct {
 }
 
 func DiscoverFreeModels() ([]OpenRouterModel, error) {
+	models, err := DiscoverAllModels()
+	if err != nil {
+		return nil, err
+	}
+	freeModels := []OpenRouterModel{}
+	for _, m := range models {
+		if m.Pricing.Prompt == "0" && m.Pricing.Completion == "0" {
+			freeModels = append(freeModels, m)
+		}
+	}
+	return freeModels, nil
+}
+
+func DiscoverAllModels() ([]OpenRouterModel, error) {
 	resp, err := http.Get("https://openrouter.ai/api/v1/models")
 	if err != nil {
 		return nil, err
@@ -75,16 +101,15 @@ func DiscoverFreeModels() ([]OpenRouterModel, error) {
 		return nil, err
 	}
 
-	freeModels := []OpenRouterModel{}
+	result := []OpenRouterModel{}
 	for _, m := range data.Data {
-		if m.Pricing.Prompt == "0" && m.Pricing.Completion == "0" {
-			freeModels = append(freeModels, OpenRouterModel{
-				ID:            m.ID,
-				Name:          m.Name,
-				Description:   m.Description,
-				ContextLength: m.ContextLength,
-			})
-		}
+		result = append(result, OpenRouterModel{
+			ID:            m.ID,
+			Name:          m.Name,
+			Description:   m.Description,
+			ContextLength: m.ContextLength,
+			Pricing:       m.Pricing,
+		})
 	}
-	return freeModels, nil
+	return result, nil
 }

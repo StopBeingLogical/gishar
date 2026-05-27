@@ -10,10 +10,21 @@ import (
 )
 
 type OpenAIProvider struct {
-	BaseURL string
-	APIKey  string
-	Model   string
-	IsLocal bool
+	BaseURL   string
+	APIKey    string
+	Model     string
+	IsLocal   bool
+	GroupName string
+}
+
+func (p *OpenAIProvider) LimitGroup() string {
+	if p.GroupName != "" {
+		return p.GroupName
+	}
+	if p.IsLocal {
+		return "local"
+	}
+	return "openai"
 }
 
 type openaiRequest struct {
@@ -36,7 +47,7 @@ type openaiResponse struct {
 
 func (p *OpenAIProvider) Name() string {
 	if p.IsLocal {
-		return "Local-" + p.Model
+		return p.Model
 	}
 	return "OpenAI-" + p.Model
 }
@@ -70,6 +81,15 @@ func (p *OpenAIProvider) GenerateMockup(ctx context.Context, prompt string, crit
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		var errResp struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		json.NewDecoder(resp.Body).Decode(&errResp)
+		if errResp.Error.Message != "" {
+			return "", "", nil, fmt.Errorf("openai api error %d: %s", resp.StatusCode, errResp.Error.Message)
+		}
 		return "", "", nil, fmt.Errorf("openai api error: %d", resp.StatusCode)
 	}
 
@@ -105,12 +125,18 @@ func (p *OpenAIProvider) ValidateMockup(ctx context.Context, svg string, criteri
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", "", error(err)
+		return "", "", err
 	}
 	defer resp.Body.Close()
 
 	var oaResp openaiResponse
-	json.NewDecoder(resp.Body).Decode(&oaResp)
+	if err := json.NewDecoder(resp.Body).Decode(&oaResp); err != nil {
+		return "", "", err
+	}
+
+	if len(oaResp.Choices) == 0 {
+		return "FAIL", "Empty response from OpenAI", nil
+	}
 
 	text := oaResp.Choices[0].Message.Content
 	status := "FAIL"
@@ -121,9 +147,31 @@ func (p *OpenAIProvider) ValidateMockup(ctx context.Context, svg string, criteri
 	return status, text, nil
 }
 
-func NewOpenAIProvider(baseURL, apiKey, model string, isLocal bool) *OpenAIProvider {
+func (p *OpenAIProvider) Preheat(ctx context.Context) error {
+	if !p.IsLocal {
+		return nil
+	}
+	url := p.BaseURL + "/chat/completions"
+	reqBody, _ := json.Marshal(openaiRequest{
+		Model: p.Model,
+		Messages: []openaiMessage{
+			{Role: "user", Content: "preheat"},
+		},
+	})
+	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
+}
+
+func NewOpenAIProvider(baseURL, apiKey, model string, isLocal bool, groupName string) *OpenAIProvider {
 	if baseURL == "" {
 		baseURL = "https://api.openai.com/v1"
 	}
-	return &OpenAIProvider{BaseURL: baseURL, APIKey: apiKey, Model: model, IsLocal: isLocal}
+	return &OpenAIProvider{BaseURL: baseURL, APIKey: apiKey, Model: model, IsLocal: isLocal, GroupName: groupName}
 }

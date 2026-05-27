@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"gishar/internal/llm"
@@ -13,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -39,13 +41,33 @@ func main() {
 	}
 	absOutputDir, _ := filepath.Abs(finalOutputDir)
 
+	// HTTP client with timeout for better reliability
+	httpClient := &http.Client{
+		Timeout: 5 * time.Minute,
+	}
+	http.DefaultClient = httpClient
+
 	// Initialize LLM Client
 	providers := []llm.Provider{}
-	
-	// Local Node 1: High-performance (GPU)
-	providers = append(providers, llm.NewOpenAIProvider("http://192.168.3.138:8080/v1", "no-key", "Local-GPU", true))
-	// Local Node 2: Adversarial/Validation (CPU - Asymmetrically Slower)
-	providers = append(providers, llm.NewOpenAIProvider("http://192.168.3.143:8080/v1", "no-key", "Local-CPU-Adversary", true))
+
+	// Local Node 1: High-performance (GPU) - Using faster 9B model
+	kratosURL := os.Getenv("KRATOS_URL")
+	if kratosURL == "" {
+		kratosURL = "http://192.168.3.138:8080/v1"
+	}
+	providers = append(providers, llm.NewOpenAIProvider(kratosURL, "no-key", "Qwen3.5-9B-Q8_0.gguf", true, "kratos"))
+
+	// Local Node 2: Adversarial/Validation (CPU) - Using faster 8B model
+	ergasterURL := os.Getenv("ERGASTER_URL")
+	if ergasterURL == "" {
+		ergasterURL = "http://192.168.3.143:8080/v1"
+	}
+	providers = append(providers, llm.NewOpenAIProvider(ergasterURL, "no-key", "DeepSeek-R1-Distill-Llama-8B-Q8_0.gguf", true, "ergaster"))
+
+	// Preheat local nodes to trigger llama-swap loading
+	for _, p := range providers {
+		go p.Preheat(context.Background())
+	}
 
 	// OpenRouter Dynamic Free Tier
 	if key := os.Getenv("OPENROUTER_API_KEY"); key != "" {
@@ -78,7 +100,7 @@ func main() {
 			providers = append(providers, llm.NewGeminiProvider(key, ""))
 		}
 		if key := os.Getenv("OPENAI_API_KEY"); key != "" {
-			providers = append(providers, llm.NewOpenAIProvider("", key, "gpt-4o", false))
+			providers = append(providers, llm.NewOpenAIProvider("", key, "gpt-4o", false, "openai"))
 		}
 	}
 

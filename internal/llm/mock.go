@@ -13,6 +13,10 @@ func (p *MockProvider) Name() string {
 	return "Mock-" + p.ID
 }
 
+func (p *MockProvider) LimitGroup() string {
+	return "mock"
+}
+
 func (p *MockProvider) GenerateMockup(ctx context.Context, prompt string, criteria []string) (string, string, []string, error) {
 	// 16:9 ratio: 1600x900
 	svg := fmt.Sprintf(`<svg viewBox="0 0 1600 900" xmlns="http://www.w3.org/2000/svg">
@@ -47,6 +51,10 @@ func (p *MockProvider) GenerateMockup(ctx context.Context, prompt string, criter
 
 func (p *MockProvider) ValidateMockup(ctx context.Context, svg string, criteria []string) (string, string, error) {
 	return "PASS", "The mockup looks great (this is a mock validation).", nil
+}
+
+func (p *MockProvider) Preheat(ctx context.Context) error {
+	return nil
 }
 
 func NewMockProvider(id string) *MockProvider {
